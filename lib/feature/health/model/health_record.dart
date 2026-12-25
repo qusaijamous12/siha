@@ -8,6 +8,7 @@ class HealthRecord {
     this.details = '',
     this.reminder,
     this.isSample = false,
+    this.completedDays = const {},
   });
 
   final String id;
@@ -16,6 +17,7 @@ class HealthRecord {
   final String details;
   final DailyReminder? reminder;
   final bool isSample;
+  final Set<String> completedDays;
 }
 
 class DailyReminder {
@@ -43,10 +45,4 @@ class ScheduledTask {
   final ReminderStatus status;
 }
 
-abstract interface class HealthGateway {
-  List<HealthRecord> healthRecords(String accountId);
-  void saveHealthRecord(String accountId, HealthRecord record);
-  void deleteHealthRecord(String accountId, String recordId);
-  Set<String> completedTasks(String accountId, DateTime day);
-  void setCompleted(String accountId, String recordId, DateTime day, bool done);
-}
+String reminderDay(DateTime date) => '${date.year}-${date.month}-${date.day}';

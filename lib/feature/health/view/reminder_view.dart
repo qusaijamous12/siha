@@ -25,6 +25,7 @@ class ReminderView extends StatelessWidget {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 16),
+              if (health.error.value case final error?) Text(error.tr),
               if (health.tasks.isEmpty)
                 EmptyCard(
                   Icons.notifications_none_rounded,

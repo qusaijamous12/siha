@@ -7,6 +7,10 @@ class Doctor {
     required this.initials,
     required this.arabicInitials,
     required this.slotMinutes,
+    this.slotsAreUtc = false,
+    this.name,
+    this.clinic,
+    this.bio,
   });
 
   final String id;
@@ -14,21 +18,24 @@ class Doctor {
   final String initials;
   final String arabicInitials;
   final List<int> slotMinutes;
+  final bool slotsAreUtc;
+
+  final String? name;
+  final String? clinic;
+  final String? bio;
 
   String get clinicKey => '${id}_clinic';
   String get bioKey => '${id}_bio';
 }
 
 class Appointment {
-  const Appointment({required this.doctor, required this.time});
+  const Appointment({
+    required this.doctor,
+    required this.time,
+    this.patientName,
+  });
 
   final Doctor doctor;
   final DateTime time;
-}
-
-abstract interface class DoctorsGateway {
-  List<Doctor> get doctors;
-  List<Appointment> appointments(String accountId);
-  bool book(String accountId, Appointment appointment);
-  void cancel(String accountId, Appointment appointment);
+  final String? patientName;
 }

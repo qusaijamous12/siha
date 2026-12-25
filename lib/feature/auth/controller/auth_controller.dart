@@ -16,6 +16,8 @@ class AuthController extends GetxController {
     try {
       final restored = await _gateway.restoreSession();
       if (!isClosed) account.value = restored;
+    } on AuthFailure catch (failure) {
+      if (!isClosed) error.value = failure.messageKey;
     } on Exception {
       if (!isClosed) error.value = 'auth_storage_error';
     } finally {
@@ -23,9 +25,9 @@ class AuthController extends GetxController {
     }
   }
 
-  void switchMode() {
-    if (busy.value) return;
-    registering.toggle();
+  void setMode({required bool signingUp}) {
+    if (busy.value || registering.value == signingUp) return;
+    registering.value = signingUp;
     error.value = null;
   }
 
@@ -66,6 +68,8 @@ class AuthController extends GetxController {
     error.value = null;
     try {
       await action();
+    } on AuthFailure catch (failure) {
+      if (!isClosed) error.value = failure.messageKey;
     } on Exception {
       if (!isClosed) error.value = 'auth_storage_error';
     } finally {

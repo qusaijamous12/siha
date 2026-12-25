@@ -29,6 +29,7 @@ class _MedicineFormState extends State<_MedicineForm> {
   late final TextEditingController _details;
   late TimeOfDay _time;
   late bool _remind;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -76,17 +77,23 @@ class _MedicineFormState extends State<_MedicineForm> {
             const SizedBox(height: 16),
             TextFormField(
               controller: _name,
+              maxLength: 250,
               textCapitalization: TextCapitalization.sentences,
               textInputAction: TextInputAction.next,
-              decoration: InputDecoration(labelText: 'medicine_name'.tr),
+              decoration: InputDecoration(
+                labelText: 'medicine_name'.tr,
+                counterText: '',
+              ),
               validator: requiredText,
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: _details,
+              maxLength: 2000,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
                 labelText: 'dose'.tr,
+                counterText: '',
                 hintText: 'dose_hint'.tr,
               ),
               validator: requiredText,
@@ -114,7 +121,10 @@ class _MedicineFormState extends State<_MedicineForm> {
               ),
             ],
             const SizedBox(height: 16),
-            FilledButton(onPressed: _save, child: Text('save'.tr)),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text('save'.tr),
+            ),
           ],
         ),
       ),
@@ -127,9 +137,11 @@ class _MedicineFormState extends State<_MedicineForm> {
     if (mounted && chosen != null) setState(() => _time = chosen);
   }
 
-  void _save() {
-    if (!_form.currentState!.validate()) return;
-    Get.find<HealthController>().saveRecord(
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    final health = Get.find<HealthController>();
+    final saved = await health.saveRecord(
       kind: RecordKind.medicine,
       name: _name.text,
       details: _details.text,
@@ -138,6 +150,13 @@ class _MedicineFormState extends State<_MedicineForm> {
           : null,
       previous: widget.record,
     );
-    Navigator.pop(context);
+    if (!mounted) return;
+    if (saved) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('care_save_error'.tr)));
+    }
   }
 }

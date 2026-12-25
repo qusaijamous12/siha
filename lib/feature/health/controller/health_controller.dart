@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../../../core/network/care_gateway.dart';
+import '../../auth/model/account.dart';
 import '../../auth/controller/auth_controller.dart';
 import '../model/health_record.dart';
 
 class HealthController extends GetxController with WidgetsBindingObserver {
   HealthController(this._gateway, this._auth, this._now);
 
-  final HealthGateway _gateway;
+  final CareGateway Function(Account) _gateway;
   final AuthController _auth;
   final DateTime Function() _now;
 
@@ -21,7 +23,8 @@ class HealthController extends GetxController with WidgetsBindingObserver {
   late final Worker _session;
   Timer? _clock;
   DateTime? _day;
-  var _nextId = 0;
+  StreamSubscription<List<HealthRecord>>? _recordsSubscription;
+  final error = RxnString();
 
   @override
   void onInit() {
@@ -29,12 +32,22 @@ class HealthController extends GetxController with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _session = ever(_auth.account, (_) {
       _dismissed.clear();
-      _load();
-      if (_auth.account.value == null) {
+      final account = _auth.account.value;
+      _recordsSubscription?.cancel();
+      error.value = null;
+      records.clear();
+      _refreshTasks();
+      if (account == null || account.role == AccountRole.doctor) {
         _clock?.cancel();
-      } else {
-        _startClock();
+        return;
       }
+      _recordsSubscription = _gateway(account)
+          .watchHealthRecords(account)
+          .listen((entries) {
+            records.assignAll(entries);
+            _refreshTasks();
+          }, onError: (Object _) => error.value = 'care_load_error');
+      _startClock();
     });
   }
 
@@ -50,24 +63,14 @@ class HealthController extends GetxController with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _auth.account.value != null) {
+    if (state == AppLifecycleState.resumed &&
+        _auth.account.value?.role == AccountRole.user) {
       _refreshTasks();
       _startClock();
     }
   }
 
-  void _load() {
-    final account = _auth.account.value;
-    records.assignAll(
-      account == null
-          ? const <HealthRecord>[]
-          : _gateway.healthRecords(account.id),
-    );
-    _refreshTasks();
-  }
-
   void _refreshTasks() {
-    final account = _auth.account.value;
     final now = _now();
     final day = DateTime(now.year, now.month, now.day);
     if (_day != day) {
@@ -75,15 +78,12 @@ class HealthController extends GetxController with WidgetsBindingObserver {
       _dismissed.clear();
     }
 
-    final completed = account == null
-        ? const <String>{}
-        : _gateway.completedTasks(account.id, day);
     final schedule = <ScheduledTask>[];
     for (final record in records) {
       final reminder = record.reminder;
       if (reminder == null) continue;
       final time = reminder.on(day);
-      final status = completed.contains(record.id)
+      final status = record.completedDays.contains(reminderDay(day))
           ? ReminderStatus.done
           : time.isAfter(now)
           ? ReminderStatus.upcoming
@@ -104,57 +104,66 @@ class HealthController extends GetxController with WidgetsBindingObserver {
     _refreshTasks();
   }
 
-  void saveRecord({
+  Future<bool> saveRecord({
     required RecordKind kind,
     required String name,
     required String details,
     DailyReminder? reminder,
     HealthRecord? previous,
-  }) {
-    final account = _auth.account.value;
-    if (account == null) return;
+  }) => _write((gateway, account) {
     final record = HealthRecord(
-      id: previous?.id ?? 'record-${_nextId++}',
+      id: previous?.id ?? gateway.newRecordId(account),
       kind: kind,
       name: name.trim(),
       details: details.trim(),
       reminder: reminder,
     );
     _dismissed.remove(record.id);
-    _gateway.saveHealthRecord(account.id, record);
-    _load();
-  }
+    return gateway.saveHealthRecord(account, record);
+  });
 
-  void deleteRecord(HealthRecord record) {
-    final account = _auth.account.value;
-    if (account == null) return;
-    _gateway.deleteHealthRecord(account.id, record.id);
-    _load();
-  }
+  Future<bool> deleteRecord(HealthRecord record) => _write(
+    (gateway, account) => gateway.deleteHealthRecord(account, record.id),
+  );
 
-  void toggleTask(ScheduledTask task) {
-    final account = _auth.account.value;
+  Future<bool> toggleTask(ScheduledTask task) async {
     final now = _now();
-    if (account == null ||
-        now.year != task.time.year ||
-        now.month != task.time.month ||
-        now.day != task.time.day) {
+    if (reminderDay(now) != reminderDay(task.time)) {
       _refreshTasks();
-      return;
+      return false;
     }
-    _gateway.setCompleted(
-      account.id,
-      task.record.id,
-      now,
-      task.status != ReminderStatus.done,
+    return _write(
+      (gateway, account) => gateway.setCompleted(
+        account,
+        task.record.id,
+        now,
+        task.status != ReminderStatus.done,
+      ),
     );
-    _refreshTasks();
+  }
+
+  Future<bool> _write(
+    Future<void> Function(CareGateway gateway, Account account) action,
+  ) async {
+    final account = _auth.account.value;
+    if (account == null || account.role != AccountRole.user) return false;
+    error.value = null;
+    try {
+      await action(_gateway(account), account);
+      return !isClosed && _auth.account.value == account;
+    } on Exception {
+      if (!isClosed && _auth.account.value == account) {
+        error.value = 'care_save_error';
+      }
+      return false;
+    }
   }
 
   @override
   void onClose() {
     WidgetsBinding.instance.removeObserver(this);
     _session.dispose();
+    _recordsSubscription?.cancel();
     _clock?.cancel();
     super.onClose();
   }

@@ -3,15 +3,24 @@ import 'package:get/get.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/care_widgets.dart';
+import '../../auth/controller/auth_controller.dart';
+import '../../auth/model/account.dart';
 import '../../doctors/model/doctor.dart';
 import '../../doctors/view/doctor_widgets.dart';
 import '../controller/chat_controller.dart';
 import '../model/chat_message.dart';
 
 class ConversationView extends StatefulWidget {
-  const ConversationView(this.doctor, {super.key});
+  const ConversationView({
+    super.key,
+    required this.peerId,
+    required this.name,
+    this.doctor,
+  });
 
-  final Doctor doctor;
+  final String peerId;
+  final String name;
+  final Doctor? doctor;
 
   @override
   State<ConversationView> createState() => _ConversationViewState();
@@ -19,6 +28,10 @@ class ConversationView extends StatefulWidget {
 
 class _ConversationViewState extends State<ConversationView> {
   final _draft = TextEditingController();
+  late final _chat = Get.find<ChatController>();
+  late final _messages = _chat.watchMessages(widget.peerId);
+  bool _sending = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -28,17 +41,22 @@ class _ConversationViewState extends State<ConversationView> {
 
   @override
   Widget build(BuildContext context) {
-    final chat = Get.find<ChatController>();
+    final account = Get.find<AuthController>().account.value!;
+    final demo = account.isDemo;
+    final patient = account.role == AccountRole.user;
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
         title: Row(
           children: [
-            DoctorAvatar(widget.doctor, size: 36),
+            if (widget.doctor case final doctor?)
+              DoctorAvatar(doctor, size: 36)
+            else
+              const CareIcon(Icons.person_outline_rounded, size: 36),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                widget.doctor.id.tr,
+                widget.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -53,28 +71,43 @@ class _ConversationViewState extends State<ConversationView> {
             constraints: const BoxConstraints(maxWidth: 680),
             child: Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: StatusPill(
-                    'demo_chat'.tr,
-                    background: AppColors.lilac,
-                    color: AppColors.purple,
+                if (demo)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: StatusPill(
+                      'demo_chat'.tr,
+                      background: AppColors.lilac,
+                      color: AppColors.purple,
+                    ),
                   ),
-                ),
                 Expanded(
                   child: Obx(() {
-                    final messages =
-                        chat.conversations[widget.doctor.id] ??
-                        const <ChatMessage>[];
-                    return ListView.builder(
-                      reverse: true,
-                      padding: const EdgeInsets.all(18),
-                      itemCount: messages.length,
-                      itemBuilder: (context, index) =>
-                          _MessageBubble(messages[messages.length - 1 - index]),
+                    final started = _chat.conversations.any(
+                      (thread) => thread.id == widget.peerId,
+                    );
+                    if (!demo && !started) return const SizedBox.shrink();
+                    return StreamBuilder<List<ChatMessage>>(
+                      stream: _messages,
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return Center(child: Text('care_load_error'.tr));
+                        }
+                        final messages = snapshot.data ?? const <ChatMessage>[];
+                        return ListView.builder(
+                          reverse: true,
+                          padding: const EdgeInsets.all(18),
+                          itemCount: messages.length,
+                          itemBuilder: (context, index) => _MessageBubble(
+                            messages[messages.length - 1 - index],
+                            patient: patient,
+                            demo: demo,
+                          ),
+                        );
+                      },
                     );
                   }),
                 ),
+                if (_error case final error?) Text(error.tr),
                 Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 12, 10),
                   child: Row(
@@ -84,9 +117,11 @@ class _ConversationViewState extends State<ConversationView> {
                           controller: _draft,
                           textInputAction: TextInputAction.send,
                           textCapitalization: TextCapitalization.sentences,
-                          onSubmitted: (_) => _send(chat),
+                          onSubmitted: (_) => _send(),
+                          maxLength: 2000,
                           decoration: InputDecoration(
                             hintText: 'message_hint'.tr,
+                            counterText: '',
                           ),
                         ),
                       ),
@@ -95,9 +130,9 @@ class _ConversationViewState extends State<ConversationView> {
                         valueListenable: _draft,
                         builder: (context, value, _) => IconButton.filled(
                           tooltip: 'send'.tr,
-                          onPressed: value.text.trim().isEmpty
+                          onPressed: _sending || value.text.trim().isEmpty
                               ? null
-                              : () => _send(chat),
+                              : _send,
                           icon: const Icon(Icons.send_rounded),
                         ),
                       ),
@@ -112,41 +147,59 @@ class _ConversationViewState extends State<ConversationView> {
     );
   }
 
-  void _send(ChatController chat) {
-    if (_draft.text.trim().isEmpty) return;
-    chat.send(widget.doctor.id, _draft.text);
-    _draft.clear();
+  Future<void> _send() async {
+    final text = _draft.text;
+    if (_sending || text.trim().isEmpty) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await _chat.send(widget.peerId, text);
+      if (mounted && _draft.text == text) _draft.clear();
+    } on Exception {
+      if (mounted) setState(() => _error = 'care_save_error');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble(this.message);
+  const _MessageBubble(
+    this.message, {
+    required this.patient,
+    required this.demo,
+  });
+
+  final bool patient;
+  final bool demo;
 
   final ChatMessage message;
 
   @override
   Widget build(BuildContext context) {
-    final patient = message.fromPatient;
+    final ownMessage = patient == message.fromPatient;
     return Align(
-      alignment: patient
+      alignment: ownMessage
           ? AlignmentDirectional.centerEnd
           : AlignmentDirectional.centerStart,
       child: FractionallySizedBox(
         widthFactor: .82,
-        alignment: patient
+        alignment: ownMessage
             ? AlignmentDirectional.centerEnd
             : AlignmentDirectional.centerStart,
         child: Padding(
           padding: const EdgeInsets.only(top: 10),
           child: Align(
-            alignment: patient
+            alignment: ownMessage
                 ? AlignmentDirectional.centerEnd
                 : AlignmentDirectional.centerStart,
             child: Container(
               decoration: BoxDecoration(
-                color: patient ? AppColors.green : AppColors.surface,
+                color: ownMessage ? AppColors.green : AppColors.surface,
                 border: Border.all(
-                  color: patient ? AppColors.green : AppColors.line,
+                  color: ownMessage ? AppColors.green : AppColors.line,
                 ),
                 borderRadius: BorderRadius.circular(17),
               ),
@@ -155,16 +208,18 @@ class _MessageBubble extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    patient ? message.text : message.text.tr,
+                    demo && !message.fromPatient
+                        ? message.text.tr
+                        : message.text,
                     style: TextStyle(
-                      color: patient ? AppColors.surface : AppColors.ink,
+                      color: ownMessage ? AppColors.surface : AppColors.ink,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     TimeOfDay.fromDateTime(message.sentAt).format(context),
                     style: TextStyle(
-                      color: patient ? AppColors.mint : AppColors.muted,
+                      color: ownMessage ? AppColors.mint : AppColors.muted,
                       fontSize: 11,
                     ),
                   ),

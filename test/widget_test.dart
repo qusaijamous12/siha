@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:medicine_app/feature/check_in/view/trend_chart.dart';
 import 'package:medicine_app/main.dart';
+import 'package:medicine_app/core/storage/local_demo_auth.dart';
 import 'package:medicine_app/feature/doctors/view/doctor_widgets.dart';
 
 void main() {
@@ -14,7 +15,16 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      SahaApp(now: now ?? () => DateTime(2026, 11, 14, 10)),
+      SahaApp(
+        now: now ?? () => DateTime(2026, 11, 14, 10),
+        authGateway: const LocalDemoAuth(
+          FlutterSecureStorage(
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.unlocked_this_device,
+            ),
+          ),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
   }

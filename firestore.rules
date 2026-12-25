@@ -1,0 +1,277 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function self(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return request.auth != null && request.auth.token.get('admin', false) == true;
+    }
+
+    function account(uid) {
+      return get(/databases/$(database)/documents/accounts/$(uid)).data;
+    }
+
+    function hasRole(role) {
+      return request.auth != null && account(request.auth.uid).role == role;
+    }
+
+    function only(fields, data) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
+    function text(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    function nonEmptyText(value, max) {
+      return text(value, max) && value.size() > 0;
+    }
+
+    function participant(data) {
+      return self(data.patientId) || self(data.doctorId);
+    }
+
+    function doctor(doctorId) {
+      return get(/databases/$(database)/documents/doctors/$(doctorId)).data;
+    }
+
+    function slotMinute(time) {
+      return string(int(time.toMillis() / 60000));
+    }
+
+    function setupPath(uid) {
+      return /databases/$(database)/documents/doctorSetups/$(uid);
+    }
+
+    function accountPath(uid) {
+      return /databases/$(database)/documents/accounts/$(uid);
+    }
+
+    function doctorPath(uid) {
+      return /databases/$(database)/documents/doctors/$(uid);
+    }
+
+    function consumesSetup(uid, email) {
+      let setup = get(setupPath(uid)).data;
+      return setup.adminUid == request.auth.uid
+        && setup.email == email
+        && setup.createdAt > request.time - duration.value(15, 'm')
+        && !existsAfter(setupPath(uid));
+    }
+
+    function validMinute(value) {
+      return value is int && value >= 0 && value < 1440;
+    }
+
+    function validSlotGroup(slots, start) {
+      return validMinute(slots[start]) && validMinute(slots[start + 1])
+        && validMinute(slots[start + 2]) && validMinute(slots[start + 3])
+        && validMinute(slots[start + 4]) && validMinute(slots[start + 5])
+        && validMinute(slots[start + 6]) && validMinute(slots[start + 7]);
+    }
+
+    function validSlots(slots, start) {
+      // Both rules run in the same batch, with each checking up to 24 slots.
+      let padded = slots.concat([0, 0, 0, 0, 0, 0, 0]);
+      return (slots.size() <= start || validSlotGroup(padded, start))
+        && (slots.size() <= start + 8 || validSlotGroup(padded, start + 8))
+        && (slots.size() <= start + 16 || validSlotGroup(padded, start + 16));
+    }
+
+    function validDoctorAccount(uid, data) {
+      let directory = getAfter(doctorPath(uid)).data;
+      return only(['name', 'role', 'email'], data)
+        && data.role == 'doctor'
+        && nonEmptyText(data.name, 120)
+        && nonEmptyText(data.email, 254)
+        && !exists(doctorPath(uid))
+        && directory.name == data.name
+        && validSlots(directory.slotMinutesUtc, 0)
+        && consumesSetup(uid, data.email);
+    }
+
+    match /doctorSetups/{uid} {
+      function validSetup(data) {
+        return request.auth.token.firebase.sign_in_provider == 'password'
+          && !isAdmin()
+          && !exists(accountPath(uid))
+          && only(['email', 'adminUid', 'createdAt'], data)
+          && data.email == request.auth.token.email
+          && nonEmptyText(data.adminUid, 128)
+          && data.createdAt == request.time;
+      }
+
+      allow get: if self(uid);
+      allow create: if self(uid) && validSetup(request.resource.data);
+      allow update: if self(uid) && validSetup(request.resource.data)
+        && request.resource.data.adminUid == resource.data.adminUid;
+      allow delete: if self(uid)
+        || (isAdmin() && resource.data.adminUid == request.auth.uid
+          && getAfter(accountPath(uid)).data.role == 'doctor'
+          && getAfter(doctorPath(uid)).data.name == getAfter(accountPath(uid)).data.name);
+    }
+
+    match /accounts/{uid} {
+      allow get: if self(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if self(uid) && !isAdmin()
+        && only(['name', 'role'], request.resource.data)
+        && nonEmptyText(request.resource.data.name, 120)
+        && request.resource.data.role == 'user';
+      allow create: if isAdmin() && validDoctorAccount(uid, request.resource.data);
+
+      match /healthRecords/{recordId} {
+        function validRecord(data) {
+          let reminder = data.reminder;
+          return only(['kind', 'name', 'details', 'reminder', 'completed'], data)
+            && data.kind in ['medicine', 'condition']
+            && nonEmptyText(data.name, 250)
+            && text(data.details, 2000)
+            && data.completed is map
+            && (reminder == null
+              || (only(['minuteOfDay', 'action'], reminder)
+                && reminder.minuteOfDay is int
+                && reminder.minuteOfDay >= 0 && reminder.minuteOfDay < 1440
+                && text(reminder.action, 2000)));
+        }
+
+        allow read: if isAdmin() || (self(uid) && hasRole('user'));
+        allow delete: if self(uid) && hasRole('user');
+        allow create, update: if self(uid) && hasRole('user')
+          && validRecord(request.resource.data);
+      }
+
+      match /checkIns/history {
+        function validHistory(data) {
+          return only(['conditions', 'glucose', 'pressure'], data)
+            && data.conditions is list && data.conditions.size() <= 2
+            && data.conditions.hasOnly(['diabetes', 'hypertension'])
+            && only(['beforeMeal', 'twoHoursAfterMeal'], data.glucose)
+            && data.glucose.beforeMeal is list && data.glucose.beforeMeal.size() <= 30
+            && data.glucose.twoHoursAfterMeal is list && data.glucose.twoHoursAfterMeal.size() <= 30
+            && data.pressure is list && data.pressure.size() <= 30;
+        }
+
+        allow get: if isAdmin() || (self(uid) && hasRole('user'));
+        allow create, update: if self(uid) && hasRole('user')
+          && validHistory(request.resource.data);
+      }
+    }
+
+    match /doctors/{doctorId} {
+      allow read: if isAdmin() || hasRole('user') || hasRole('doctor');
+
+      function validDirectory(uid, data) {
+        let profile = getAfter(accountPath(uid)).data;
+        return !exists(accountPath(uid))
+          && profile.role == 'doctor'
+          && profile.name == data.name
+          && consumesSetup(uid, profile.email)
+          && only(['name', 'clinic', 'bio', 'specialty', 'slotMinutesUtc'], data)
+          && nonEmptyText(data.clinic, 200)
+          && text(data.bio, 2000)
+          && data.specialty in ['family', 'cardiology', 'dermatology', 'physiotherapy']
+          && data.slotMinutesUtc is list
+          && data.slotMinutesUtc.size() > 0
+          && data.slotMinutesUtc.size() <= 48
+          && data.slotMinutesUtc.toSet().size() == data.slotMinutesUtc.size()
+          && validSlots(data.slotMinutesUtc, 24);
+      }
+
+      allow create: if isAdmin() && validDirectory(doctorId, request.resource.data);
+
+
+      match /bookedSlots/{minute} {
+        function appointmentPath() {
+          let id = doctorId + ':' + minute;
+          return /databases/$(database)/documents/appointments/$(id);
+        }
+
+        allow read: if isAdmin() || hasRole('user');
+        allow create: if hasRole('user')
+          && only(['time'], request.resource.data)
+          && request.resource.data.time is timestamp
+          && getAfter(appointmentPath()).data.time == request.resource.data.time
+          && self(getAfter(appointmentPath()).data.patientId);
+        allow delete: if participant(get(appointmentPath()).data)
+          && !existsAfter(appointmentPath());
+      }
+    }
+
+    match /appointments/{id} {
+      function slotPath(data) {
+        let doctorId = data.doctorId;
+        let minute = slotMinute(data.time);
+        return /databases/$(database)/documents/doctors/$(doctorId)/bookedSlots/$(minute);
+      }
+
+      function validAppointment(data) {
+        let directory = doctor(data.doctorId);
+        let time = data.time;
+        return only(['doctorId', 'doctorName', 'specialty', 'patientId', 'patientName', 'time'], data)
+          && self(data.patientId)
+          && account(data.doctorId).role == 'doctor'
+          && data.doctorName == directory.name
+          && data.specialty == directory.specialty
+          && data.patientName == account(data.patientId).name
+          && time is timestamp
+          && time.toMillis() % 60000 == 0
+          && time > request.time && time < request.time + duration.value(9, 'd')
+          && (time.hours() * 60 + time.minutes()) in directory.slotMinutesUtc
+          && id == data.doctorId + ':' + slotMinute(time)
+          && !exists(slotPath(data))
+          && getAfter(slotPath(data)).data.time == time;
+      }
+
+      allow read: if isAdmin() || participant(resource.data);
+      allow create: if hasRole('user') && validAppointment(request.resource.data);
+      allow delete: if participant(resource.data) && resource.data.time > request.time
+        && !existsAfter(slotPath(resource.data));
+    }
+
+    match /threads/{threadId} {
+      function messagePath(messageId) {
+        return /databases/$(database)/documents/threads/$(threadId)/messages/$(messageId);
+      }
+
+      function validThread(data) {
+        return only(['doctorId', 'doctorName', 'patientId', 'patientName', 'lastMessage', 'lastMessageId'], data)
+          && threadId == data.doctorId + ':' + data.patientId
+          && nonEmptyText(data.lastMessageId, 120)
+          && !exists(messagePath(data.lastMessageId))
+          && getAfter(messagePath(data.lastMessageId)).data == data.lastMessage;
+      }
+
+      allow read: if isAdmin() || participant(resource.data);
+      allow create: if hasRole('user') && self(request.resource.data.patientId)
+        && account(request.resource.data.doctorId).role == 'doctor'
+        && doctor(request.resource.data.doctorId).name == request.resource.data.doctorName
+        && account(request.auth.uid).name == request.resource.data.patientName
+        && validThread(request.resource.data);
+      allow update: if participant(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['lastMessage', 'lastMessageId'])
+        && validThread(request.resource.data);
+
+      match /messages/{messageId} {
+        function threadPath() {
+          return /databases/$(database)/documents/threads/$(threadId);
+        }
+
+        function validMessage(data) {
+          let thread = getAfter(threadPath()).data;
+          return only(['text', 'sentAt', 'fromPatient'], data)
+            && nonEmptyText(data.text, 2000) && data.sentAt == request.time
+            && thread.lastMessageId == messageId
+            && ((data.fromPatient == true && self(thread.patientId) && hasRole('user'))
+              || (data.fromPatient == false && self(thread.doctorId) && hasRole('doctor')));
+        }
+
+        allow read: if isAdmin() || participant(get(threadPath()).data);
+        allow create: if validMessage(request.resource.data);
+      }
+    }
+  }
+}

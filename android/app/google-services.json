@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "648107374895",
+    "project_id": "siha-9ff08",
+    "storage_bucket": "siha-9ff08.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:648107374895:android:3d78234dd9025325ff89da",
+        "android_client_info": {
+          "package_name": "com.example.medicine_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjfHfh_xj88KOOyUsYH4TQPnu9LdJVvZA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

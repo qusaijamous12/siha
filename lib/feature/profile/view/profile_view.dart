@@ -76,7 +76,11 @@ class ProfileView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        Text('demo_profile'.tr, style: const TextStyle(color: AppColors.muted)),
+        if (account.isDemo)
+          Text(
+            'demo_profile'.tr,
+            style: const TextStyle(color: AppColors.muted),
+          ),
         const SizedBox(height: 12),
         Obx(() {
           final auth = Get.find<AuthController>();

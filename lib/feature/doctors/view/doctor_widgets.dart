@@ -66,7 +66,9 @@ class AppointmentTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  visit.doctor.id.tr,
+                  (visit.patientName ??
+                      visit.doctor.name ??
+                      visit.doctor.id.tr),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 3),

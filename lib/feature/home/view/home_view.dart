@@ -79,6 +79,10 @@ class HomeView extends StatelessWidget {
           bottom: false,
           child: Column(
             children: [
+              Obx(() {
+                final error = health.error.value;
+                return error == null ? const SizedBox.shrink() : Text(error.tr);
+              }),
               const ReminderAlert(),
               Expanded(
                 child: KeyedSubtree(

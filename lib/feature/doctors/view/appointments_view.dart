@@ -26,7 +26,9 @@ class AppointmentsView extends StatelessWidget {
             children: [
               SectionTitle('upcoming_appointments'.tr),
               const SizedBox(height: 10),
-              if (upcoming.isEmpty)
+              if (care.appointmentsError.value case final error?)
+                Text(error.tr),
+              if (upcoming.isEmpty && care.appointmentsError.value == null)
                 EmptyCard(
                   Icons.event_available_outlined,
                   'empty_appointments'.tr,
@@ -67,7 +69,15 @@ class AppointmentsView extends StatelessWidget {
       action: 'cancel_visit'.tr,
       cancel: 'keep_visit'.tr,
     )) {
-      care.cancel(visit);
+      if (!context.mounted) return;
+      try {
+        await care.cancel(visit);
+      } on Exception {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('care_save_error'.tr)));
+        }
+      }
     }
   }
 }

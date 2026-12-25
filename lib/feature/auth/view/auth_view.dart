@@ -71,7 +71,7 @@ class _AuthViewState extends State<AuthView> {
                     child: _ModeButton(
                       'sign_in'.tr,
                       !signingUp,
-                      auth.switchMode,
+                      () => auth.setMode(signingUp: false),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -79,7 +79,7 @@ class _AuthViewState extends State<AuthView> {
                     child: _ModeButton(
                       'sign_up'.tr,
                       signingUp,
-                      auth.switchMode,
+                      () => auth.setMode(signingUp: true),
                     ),
                   ),
                 ],
@@ -94,11 +94,13 @@ class _AuthViewState extends State<AuthView> {
                       if (signingUp) ...[
                         TextFormField(
                           controller: _name,
+                          maxLength: 120,
                           autofillHints: const [AutofillHints.name],
                           textCapitalization: TextCapitalization.words,
                           textInputAction: TextInputAction.next,
                           decoration: InputDecoration(
                             labelText: 'name'.tr,
+                            counterText: '',
                             prefixIcon: const Icon(Icons.person_outline),
                           ),
                           validator: requiredText,
@@ -149,11 +151,11 @@ class _AuthViewState extends State<AuthView> {
                             ),
                           ),
                         ),
-                        validator: (value) =>
-                            requiredText(value) ??
-                            (signingUp && value!.length < 6
-                                ? 'invalid_password'.tr
-                                : null),
+                        validator: (value) => value == null || value.isEmpty
+                            ? requiredText(value)
+                            : signingUp && value.length < 6
+                            ? 'invalid_password'.tr
+                            : null,
                       ),
                       if (error != null) ...[
                         const SizedBox(height: 8),

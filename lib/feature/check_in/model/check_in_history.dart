@@ -36,5 +36,8 @@ class CheckInHistory {
 
 abstract interface class CheckInStore {
   Future<CheckInHistory?> load(String accountId);
-  Future<void> save(String accountId, CheckInHistory history);
+  Future<CheckInHistory> update(
+    String accountId,
+    CheckInHistory Function(CheckInHistory?) change,
+  );
 }

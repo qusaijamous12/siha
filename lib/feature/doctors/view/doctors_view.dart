@@ -50,7 +50,8 @@ class DoctorsView extends StatelessWidget {
             onTap: () => openPage(context, const AppointmentsView()),
           ),
           const SizedBox(height: 8),
-          if (doctors.isEmpty)
+          if (care.directoryError.value case final error?) Text(error.tr),
+          if (doctors.isEmpty && care.directoryError.value == null)
             EmptyCard(Icons.search_off_rounded, 'no_doctors'.tr),
           for (final doctor in doctors)
             Padding(
@@ -80,7 +81,7 @@ class _DoctorTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                doctor.id.tr,
+                (doctor.name ?? doctor.id.tr),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 3),
@@ -92,7 +93,7 @@ class _DoctorTile extends StatelessWidget {
                 ),
               ),
               Text(
-                doctor.clinicKey.tr,
+                doctor.clinic ?? doctor.clinicKey.tr,
                 style: const TextStyle(color: AppColors.muted),
               ),
             ],

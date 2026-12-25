@@ -1,25 +1,40 @@
+import 'dart:async';
+
 import '../../feature/auth/model/account.dart';
 import '../../feature/chat/model/chat_message.dart';
 import '../../feature/doctors/model/doctor.dart';
 import '../../feature/health/model/health_record.dart';
+import 'care_gateway.dart';
 
-/// In-memory implementation of the feature data contracts for the prototype.
-class DemoGateway implements HealthGateway, DoctorsGateway, ChatGateway {
-  DemoGateway(DateTime now) {
+class DemoGateway implements CareGateway {
+  DemoGateway(this._now) {
+    final now = _now();
     final tomorrow = DateTime(now.year, now.month, now.day + 1, 10);
     _visits[Account.demo.id] = [
-      Appointment(doctor: doctors.first, time: tomorrow),
+      Appointment(doctor: _doctors.first, time: tomorrow),
     ];
-    startConversation(Account.demo.id, doctors.first.id, now);
-    setCompleted(Account.demo.id, 'morning', now, true);
+    _chat[Account.demo.id] = {
+      _doctors.first.id: [ChatMessage('chat_welcome', sentAt: now)],
+    };
+    setCompleted(Account.demo, 'morning', now, true);
   }
 
+  final DateTime Function() _now;
   final _records = <String, Map<String, HealthRecord>>{
     Account.demo.id: {for (final record in _sampleRecords) record.id: record},
   };
-  final _completion = <String, Map<DateTime, Set<String>>>{};
   final _visits = <String, List<Appointment>>{};
   final _chat = <String, Map<String, List<ChatMessage>>>{};
+  final _changes = StreamController<void>.broadcast();
+  var _nextId = 0;
+
+  void dispose() => _changes.close();
+
+  Stream<T> _watch<T>(T Function() read) => Stream.multi((listener) {
+    final subscription = _changes.stream.listen((_) => listener.add(read()));
+    listener.onCancel = subscription.cancel;
+    listener.add(read());
+  });
 
   static const _sampleRecords = [
     HealthRecord(
@@ -40,8 +55,7 @@ class DemoGateway implements HealthGateway, DoctorsGateway, ChatGateway {
     ),
   ];
 
-  @override
-  final doctors = const [
+  static const _doctors = [
     Doctor(
       id: 'lina',
       specialty: Specialty.family,
@@ -73,64 +87,79 @@ class DemoGateway implements HealthGateway, DoctorsGateway, ChatGateway {
   ];
 
   @override
-  List<HealthRecord> healthRecords(String accountId) =>
-      List.unmodifiable(_records[accountId]?.values ?? const <HealthRecord>[]);
+  Stream<List<HealthRecord>> watchHealthRecords(Account account) =>
+      _watch(() => _records[account.id]?.values.toList() ?? []);
 
   @override
-  void saveHealthRecord(String accountId, HealthRecord record) {
-    final records = _records.putIfAbsent(accountId, () => {});
+  String newRecordId(Account account) => 'record-${_nextId++}';
+
+  @override
+  Future<void> saveHealthRecord(Account account, HealthRecord record) async {
+    final records = _records.putIfAbsent(account.id, () => {});
     final previous = records[record.id];
-    if (previous != null &&
-        (previous.reminder?.minuteOfDay != record.reminder?.minuteOfDay ||
-            previous.reminder?.action != record.reminder?.action)) {
-      _clearCompletion(accountId, record.id);
-    }
-    records[record.id] = record;
+    records[record.id] = HealthRecord(
+      id: record.id,
+      kind: record.kind,
+      name: record.name,
+      details: record.details,
+      reminder: record.reminder,
+      completedDays:
+          previous?.reminder?.minuteOfDay == record.reminder?.minuteOfDay &&
+              previous?.reminder?.action == record.reminder?.action
+          ? previous?.completedDays ?? const {}
+          : const {},
+    );
+    _changes.add(null);
   }
 
   @override
-  void deleteHealthRecord(String accountId, String recordId) {
-    _records[accountId]?.remove(recordId);
-    _clearCompletion(accountId, recordId);
-  }
-
-  void _clearCompletion(String accountId, String recordId) {
-    for (final day in _completion[accountId]?.values ?? const <Set<String>>[]) {
-      day.remove(recordId);
-    }
+  Future<void> deleteHealthRecord(Account account, String recordId) async {
+    _records[account.id]?.remove(recordId);
+    _changes.add(null);
   }
 
   @override
-  Set<String> completedTasks(String accountId, DateTime day) =>
-      Set.unmodifiable(
-        _completion[accountId]?[_dateOnly(day)] ?? const <String>{},
-      );
-
-  @override
-  void setCompleted(
-    String accountId,
+  Future<void> setCompleted(
+    Account account,
     String recordId,
     DateTime day,
     bool done,
-  ) {
-    final history = _completion.putIfAbsent(accountId, () => {});
-    final entries = history.putIfAbsent(_dateOnly(day), () => {});
+  ) async {
+    final records = _records[account.id];
+    final record = records?[recordId];
+    if (record == null) return;
+    final days = record.completedDays.toSet();
     if (done) {
-      entries.add(recordId);
+      days.add(reminderDay(day));
     } else {
-      entries.remove(recordId);
+      days.remove(reminderDay(day));
     }
+    records![recordId] = HealthRecord(
+      id: record.id,
+      kind: record.kind,
+      name: record.name,
+      details: record.details,
+      reminder: record.reminder,
+      isSample: record.isSample,
+      completedDays: days,
+    );
+    _changes.add(null);
   }
 
-  DateTime _dateOnly(DateTime day) => DateTime(day.year, day.month, day.day);
+  @override
+  Stream<List<Doctor>> watchDoctors() => Stream.value(_doctors);
 
   @override
-  List<Appointment> appointments(String accountId) =>
-      List.unmodifiable(_visits[accountId] ?? const <Appointment>[]);
+  Stream<List<Appointment>> watchAppointments(Account account) =>
+      _watch(() => List.of(_visits[account.id] ?? []));
 
   @override
-  bool book(String accountId, Appointment appointment) {
-    final visits = _visits.putIfAbsent(accountId, () => []);
+  Stream<Set<DateTime>> watchBookedTimes(String doctorId, DateTime from) =>
+      Stream.value(const {});
+
+  @override
+  Future<bool> book(Account account, Appointment appointment) async {
+    final visits = _visits.putIfAbsent(account.id, () => []);
     if (visits.any(
       (visit) =>
           visit.doctor.id == appointment.doctor.id &&
@@ -139,40 +168,55 @@ class DemoGateway implements HealthGateway, DoctorsGateway, ChatGateway {
       return false;
     }
     visits.add(appointment);
+    _changes.add(null);
     return true;
   }
 
   @override
-  void cancel(String accountId, Appointment appointment) =>
-      _visits[accountId]?.remove(appointment);
-
-  @override
-  Map<String, List<ChatMessage>> conversations(String accountId) => {
-    for (final entry
-        in (_chat[accountId] ?? const <String, List<ChatMessage>>{}).entries)
-      entry.key: List.unmodifiable(entry.value),
-  };
-
-  @override
-  void startConversation(String accountId, String doctorId, DateTime now) {
-    final threads = _chat.putIfAbsent(accountId, () => {});
-    threads.putIfAbsent(
-      doctorId,
-      () => [ChatMessage('chat_welcome', sentAt: now)],
-    );
+  Future<void> cancel(Account account, Appointment appointment) async {
+    _visits[account.id]?.remove(appointment);
+    _changes.add(null);
   }
 
   @override
-  void sendMessage(
-    String accountId,
-    String doctorId,
+  Stream<List<Conversation>> watchConversations(Account account) => _watch(
+    () => [
+      for (final entry
+          in (_chat[account.id] ?? const <String, List<ChatMessage>>{}).entries)
+        Conversation(
+          id: entry.key,
+          name: entry.key,
+          lastMessage: entry.value.last,
+        ),
+    ],
+  );
+
+  @override
+  Stream<List<ChatMessage>> watchMessages(Account account, String peerId) {
+    final threads = _chat.putIfAbsent(account.id, () => {});
+    threads.putIfAbsent(peerId, () {
+      _changes.add(null);
+      return [ChatMessage('chat_welcome', sentAt: _now())];
+    });
+    return _watch(() => List.of(threads[peerId]!));
+  }
+
+  @override
+  Future<void> sendMessage(
+    Account account,
+    String peerId,
     String text,
     DateTime now,
-  ) {
-    startConversation(accountId, doctorId, now);
-    _chat[accountId]![doctorId]!.addAll([
+  ) async {
+    final threads = _chat.putIfAbsent(account.id, () => {});
+    final messages = threads.putIfAbsent(
+      peerId,
+      () => [ChatMessage('chat_welcome', sentAt: now)],
+    );
+    messages.addAll([
       ChatMessage(text, fromPatient: true, sentAt: now),
       ChatMessage('chat_reply', sentAt: now),
     ]);
+    _changes.add(null);
   }
 }

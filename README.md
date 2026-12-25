@@ -1,52 +1,74 @@
 # Saha
 
-Saha is a bilingual Flutter prototype for managing health records, daily reminders, and doctor visits.
+Saha is a bilingual Flutter app for managing health records, daily reminders, and doctor visits on Android and iOS.
 
-## Run the demo
+## Test with Firebase locally
+
+Install Flutter, the Firebase CLI, Node.js 20 or later, and Java for the Firestore emulator. Start the emulators from the repository root.
 
 ```sh
 flutter pub get
-flutter run
+firebase emulators:start --only auth,firestore --project demo-saha
 ```
 
-Choose **Explore the demo** to open a sample account with scheduled care tasks, a booked visit, and a conversation. Choose **Create account** to test registration with a blank care plan. Switch between English and Arabic from the sign-in screen or Profile.
+In another terminal, create the local doctor account and launch the app.
 
-- **My health** lets you track diabetes and high blood pressure and add, edit, and delete medicines. Enter a time for a daily medicine reminder.
-- **Home** shows the day’s care plan and the next appointment. The in-app banner appears when an incomplete reminder is due. Mark tasks complete to update your daily progress.
-- **Doctors** lets you search fictional doctors, browse specialties, reserve a sample slot, and cancel upcoming appointments.
-- **Messages** shows simulated conversations that return a canned reply.
+```sh
+node tool/firebase_emulator.mjs seed-doctor
+flutter run --dart-define=FIREBASE_EMULATOR=true
+```
 
-**Health check-in** opens after sign-in and when the app returns from the background. Select diabetes, high blood pressure, or both. The app compares each measurement with the last reading of its kind. Blood sugar comparisons use the same meal timing. The demo account starts with labeled sample readings. You can skip the screen or reopen it from **My health**.
+| Account | How to sign in | Role |
+| --- | --- | --- |
+| Patient | Select **Create account** and enter a fresh email and password. | `user` |
+| Test doctor | Use `doctor@saha.test` and `SahaDoctorTest123!` after running the seed command. | `doctor` |
 
-The prototype saves demo accounts, the sign-in session, tracked conditions, and their check-in histories in secure storage on the device. Other changes last for the lifetime of the app process. Reminders use the device’s local time and appear in the app while it is open. This demo is designed for fictional health information.
+The app reaches the emulators at `127.0.0.1` from the iOS simulator and `10.0.2.2` from the standard Android emulator. Set `--dart-define=FIREBASE_EMULATOR_HOST=<host>` to override the address. Emulator mode is available in debug builds. The seed command only connects to the local `demo-saha` emulators. It is safe to rerun after an emulator restart.
+
+## Patient and doctor workflows
+
+- **My health** saves medicines, reminders, tracked conditions, and check-in history in the patient's own Firestore account. **Home** shows daily progress, in-app reminders while the app is open, and the next appointment.
+- **Doctors** lists provisioned doctors and shows their bookable times in the device's time zone. Booking reserves the slot for one patient. Either participant can cancel a future appointment, which releases the slot.
+- **Messages** lets patients start a conversation and doctors reply from their workspace. Conversations appear in the inbox after the first message. The conversation screen displays the latest 100 messages.
+- **Doctor workspace** gives doctors access to their appointments and conversations. Medicines and check-ins remain private to the patient.
+- **Explore the demo** opens the original sample experience. Demo medicines, appointments, and messages stay in memory. Sample check-in history is stored on the device. Accounts previously created in the frontend-only version are device-local and do not carry over to Firebase.
+
+**Health check-in** opens for patients after sign-in and when the app returns from the background. Select diabetes, high blood pressure, or both. The app compares each measurement with the last reading of its kind. Blood sugar comparisons use the same meal timing.
 
 **Condition trends** (under **My health**) charts the most recent 30 entries per series. Blood sugar has separate before- and after-meal series, and blood pressure shows systolic and diastolic values. The demo flags changes of at least 30 mg/dL for glucose, 20 mmHg systolic or 10 mmHg diastolic for pressure. These are demo thresholds for highlighting changes to review. The check-in shows general reference ranges and different guidance for high and severely high readings. For non-urgent high readings, it includes hydration guidance for blood sugar and remeasurement and low-salt food guidance for blood pressure. See [CDC blood sugar guidance](https://www.cdc.gov/diabetes/treatment/index.html), [AHA home pressure monitoring](https://www.heart.org/en/health-topics/high-blood-pressure/understanding-blood-pressure-readings/monitoring-your-blood-pressure-at-home), and [AHA guidance on salt](https://www.heart.org/en/health-topics/high-blood-pressure/changes-you-can-make-to-manage-high-blood-pressure/shaking-the-salt-habit-to-lower-high-blood-pressure).
 
-The doctor directory includes a fictional physical therapist with bookable demo appointments.
+## Connect to the configured Firebase project
 
-## Project structure
+The app uses the Android and iOS configuration for `siha-9ff08` when launched without the emulator flag. In that project, enable **Email/Password** in Authentication and create the default Cloud Firestore database. Deploy the repository's rules to the intended project.
 
-```text
-lib/
-  core/
-    localization/  English and Arabic strings
-    network/       In-memory data for care plans, appointments, and messages
-    storage/       On-device demo accounts and check-in readings
-    theme/         Colors, typography, and component themes
-    widgets/       Shared UI components
-  feature/
-    auth/
-    chat/
-    check_in/
-    doctors/
-    health/
-    home/
-    profile/
+```sh
+firebase deploy --only firestore:rules --project siha-9ff08
+flutter run
 ```
 
-Each feature has a `model/`, `controller/`, and `view/` directory. GetX controllers own reactive feature state, and views call controller methods for user actions. The feature models define data contracts for accounts, check-in readings, health records, appointments, and chat. `lib/main.dart` wires those contracts to the demo data and secure local storage. Firebase integration can replace those implementations.
+Public registration can create only an `accounts/{uid}` document with role `user`. The rules prevent clients from changing roles. The `siha_admin` dashboard uses a separate Firebase Auth session to create a doctor’s identity, then writes the doctor account and directory entry together using the administrator session. These writes require the `admin` custom claim and proof from the new identity. Supported specialties are `family`, `cardiology`, `dermatology`, and `physiotherapy`. [Firebase Authentication setup](https://firebase.google.com/docs/auth/flutter/start) · [Cloud Firestore setup](https://firebase.google.com/docs/firestore/quickstart?platform=flutter)
 
-Run `flutter analyze` and `flutter test` to verify the project.
+## Run the admin dashboard
+
+From this project, install the dependencies for admin bootstrap and start the Auth and Firestore emulators. Keep the emulator terminal open.
+
+```sh
+npm --prefix functions ci
+firebase emulators:start --only auth,firestore --project demo-saha
+```
+
+In a second terminal in this project, run `node functions/bootstrap-admin.js --local` to create the local admin sign-in. Open the separate `siha_admin` project and run `flutter run -d chrome --dart-define=FIREBASE_EMULATOR=true`. Use **Create doctor** in the dashboard, then sign in with the new doctor's credentials in the mobile app. Use `node tool/firebase_emulator.mjs spark-smoke` to verify the administrative permissions and provisioning flow.
+
+## Verify
+
+Run the Flutter analyzer and widget tests. With the local emulators already running and the doctor seeded, run the backend smoke test and the mobile integration test.
+
+```sh
+flutter analyze
+flutter test
+node tool/firebase_emulator.mjs smoke
+flutter test integration_test/firebase_flow_test.dart -d <device-id> --dart-define=FIREBASE_EMULATOR=true
+```
 
 The check-in labels use general adult references and are for a demo with fictional readings. See [CDC blood sugar targets](https://www.cdc.gov/diabetes/treatment/index.html), [CDC guidance on low blood sugar](https://www.cdc.gov/diabetes/treatment/treatment-low-blood-sugar-hypoglycemia.html), [CDC guidance on diabetic ketoacidosis](https://www.cdc.gov/diabetes/about/diabetic-ketoacidosis.html), [AHA blood pressure categories](https://www.heart.org/en/health-topics/high-blood-pressure/understanding-blood-pressure-readings), and [AHA guidance on low blood pressure](https://www.heart.org/en/health-topics/high-blood-pressure/the-facts-about-high-blood-pressure/low-blood-pressure-when-blood-pressure-is-too-low).
 

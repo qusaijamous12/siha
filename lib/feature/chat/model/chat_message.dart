@@ -10,13 +10,14 @@ class ChatMessage {
   final bool fromPatient;
 }
 
-abstract interface class ChatGateway {
-  Map<String, List<ChatMessage>> conversations(String accountId);
-  void startConversation(String accountId, String doctorId, DateTime now);
-  void sendMessage(
-    String accountId,
-    String doctorId,
-    String text,
-    DateTime now,
-  );
+class Conversation {
+  const Conversation({
+    required this.id,
+    required this.name,
+    required this.lastMessage,
+  });
+
+  final String id;
+  final String name;
+  final ChatMessage lastMessage;
 }

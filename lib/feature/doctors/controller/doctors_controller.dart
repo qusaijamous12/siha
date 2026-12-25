@@ -1,30 +1,37 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 
+import '../../../core/network/care_gateway.dart';
 import '../../auth/controller/auth_controller.dart';
+import '../../auth/model/account.dart';
 import '../model/doctor.dart';
 
 class DoctorsController extends GetxController {
   DoctorsController(this._gateway, this._auth, this._now);
 
-  final DoctorsGateway _gateway;
+  final CareGateway Function(Account) _gateway;
   final AuthController _auth;
   final DateTime Function() _now;
 
+  final doctors = <Doctor>[].obs;
   final visits = <Appointment>[].obs;
   final filter = Rxn<Specialty>();
   final query = ''.obs;
+  final directoryError = RxnString();
+  final appointmentsError = RxnString();
   late final Worker _session;
-
-  List<Doctor> get doctors => _gateway.doctors;
+  StreamSubscription<List<Doctor>>? _directory;
+  StreamSubscription<List<Appointment>>? _appointments;
 
   List<Doctor> get filteredDoctors {
     final term = query.value.trim().toLowerCase();
     final specialty = filter.value;
     return doctors.where((doctor) {
       final matches = [
-        doctor.id.tr,
+        doctor.name ?? doctor.id.tr,
         doctor.specialty.name.tr,
-        doctor.clinicKey.tr,
+        doctor.clinic ?? doctor.clinicKey.tr,
       ].any((value) => value.toLowerCase().contains(term));
       return matches && (specialty == null || doctor.specialty == specialty);
     }).toList();
@@ -41,70 +48,101 @@ class DoctorsController extends GetxController {
     );
   }
 
-  List<DateTime> availableTimes(Doctor doctor, DateTime date) {
-    final now = _now();
-    return doctor.slotMinutes
-        .map(
-          (minutes) => DateTime(
-            date.year,
-            date.month,
-            date.day,
-            minutes ~/ 60,
-            minutes % 60,
-          ),
-        )
+  List<DateTime> availableTimes(
+    Doctor doctor,
+    DateTime date,
+    Set<DateTime> booked,
+  ) {
+    final currentVisits = visits.toList();
+    final next = DateTime(date.year, date.month, date.day + 1);
+    final times = <DateTime>[];
+    for (final minute in doctor.slotMinutes) {
+      if (!doctor.slotsAreUtc) {
+        times.add(
+          DateTime(date.year, date.month, date.day, minute ~/ 60, minute % 60),
+        );
+        continue;
+      }
+      // The configured times repeat daily in UTC. Display slots on the
+      // device's calendar day, including days with a daylight-saving change.
+      final utc = date.toUtc();
+      final start = DateTime.utc(utc.year, utc.month, utc.day, 0, minute);
+      for (
+        var time = start;
+        time.isBefore(next);
+        time = time.add(const Duration(days: 1))
+      ) {
+        if (!time.isBefore(date)) times.add(time.toLocal());
+      }
+    }
+    return times
         .where(
           (time) =>
-              time.isAfter(now) &&
-              !visits.any(
+              time.isAfter(_now()) &&
+              !booked.contains(time) &&
+              !currentVisits.any(
                 (visit) => visit.doctor.id == doctor.id && visit.time == time,
               ),
         )
-        .toList();
+        .toList()
+      ..sort();
   }
 
   @override
   void onInit() {
     super.onInit();
-    _session = ever(_auth.account, (_) {
+    _session = ever(_auth.account, (account) {
+      _directory?.cancel();
+      _appointments?.cancel();
       filter.value = null;
       query.value = '';
-      _load();
+      directoryError.value = null;
+      appointmentsError.value = null;
+      doctors.clear();
+      visits.clear();
+      if (account == null) return;
+      final gateway = _gateway(account);
+      if (account.role == AccountRole.user) {
+        _directory = gateway.watchDoctors().listen(
+          doctors.assignAll,
+          onError: (Object _) => directoryError.value = 'care_load_error',
+        );
+      }
+      _appointments = gateway
+          .watchAppointments(account)
+          .listen(
+            (entries) => visits.assignAll(
+              entries..sort((a, b) => a.time.compareTo(b.time)),
+            ),
+            onError: (Object _) => appointmentsError.value = 'care_load_error',
+          );
     });
   }
 
-  void _load() {
+  Stream<Set<DateTime>> watchBookedTimes(Doctor doctor) {
     final account = _auth.account.value;
-    final entries = account == null
-        ? <Appointment>[]
-        : _gateway.appointments(account.id).toList();
-    entries.sort((a, b) => a.time.compareTo(b.time));
-    visits.assignAll(entries);
+    return account == null
+        ? Stream.value(const {})
+        : _gateway(account).watchBookedTimes(doctor.id, bookingDays.first);
   }
 
-  bool book(Doctor doctor, DateTime time) {
+  Future<bool> book(Doctor doctor, DateTime time) async {
     final account = _auth.account.value;
-    if (account == null || !availableTimes(doctor, time).contains(time)) {
-      return false;
-    }
-    final booked = _gateway.book(
-      account.id,
-      Appointment(doctor: doctor, time: time),
-    );
-    _load();
-    return booked;
+    if (account == null || account.role != AccountRole.user) return false;
+    return _gateway(account)
+        .book(account, Appointment(doctor: doctor, time: time));
   }
 
-  void cancel(Appointment appointment) {
+  Future<void> cancel(Appointment appointment) async {
     final account = _auth.account.value;
-    if (account == null) return;
-    _gateway.cancel(account.id, appointment);
-    _load();
+    if (account != null) await _gateway(account).cancel(account, appointment);
   }
 
   @override
   void onClose() {
     _session.dispose();
+    _directory?.cancel();
+    _appointments?.cancel();
     super.onClose();
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 import '../../auth/controller/auth_controller.dart';
+import '../../auth/model/account.dart';
 import '../model/check_in_history.dart';
 import '../model/vital_reading.dart';
 
@@ -45,14 +46,14 @@ class CheckInController extends GetxController with WidgetsBindingObserver {
   }
 
   void requestPrompt() {
-    if (_auth.account.value != null) requested.value = true;
+    if (_auth.account.value?.role == AccountRole.user) requested.value = true;
   }
 
   void finishPrompt() => requested.value = false;
 
   Future<void> prepare() async {
     final account = _auth.account.value;
-    if (account == null || busy.value) return;
+    if (account?.role != AccountRole.user || busy.value) return;
     ready.value = false;
     comparison.clear();
     conditions.clear();
@@ -60,8 +61,7 @@ class CheckInController extends GetxController with WidgetsBindingObserver {
     busy.value = true;
     try {
       final saved =
-          history.value ??
-          await _store.load(account.id) ??
+          await _store.load(account!.id) ??
           (account.isDemo ? _sampleHistory() : const CheckInHistory());
       if (isClosed || _auth.account.value != account) return;
       history.value = saved;
@@ -134,26 +134,35 @@ class CheckInController extends GetxController with WidgetsBindingObserver {
     final pressureReading = systolic == null || diastolic == null
         ? null
         : PressureReading(now, systolic, diastolic);
-    final saved = history.value!;
-    final sameTiming = saved.glucoseAt(timing).toList();
-    final next = saved.copyWith(
-      conditions: conditions.toSet(),
-      glucose: glucoseReading == null
-          ? null
-          : [
-              ...saved.glucose.where((reading) => reading.timing != timing),
-              ...appendReading(sameTiming, glucoseReading),
-            ],
-      pressure: pressureReading == null
-          ? null
-          : appendReading(saved.pressure, pressureReading),
-    );
-    if (await _save(next) && !isClosed) {
+    final selected = conditions.toSet();
+    late CheckInHistory previous;
+    final saved = await _save((current) {
+      previous = current;
+      return current.copyWith(
+        conditions: selected,
+        glucose: glucoseReading == null
+            ? null
+            : [
+                ...current.glucose.where((reading) => reading.timing != timing),
+                ...appendReading(
+                  current.glucoseAt(timing).toList(),
+                  glucoseReading,
+                ),
+              ],
+        pressure: pressureReading == null
+            ? null
+            : appendReading(current.pressure, pressureReading),
+      );
+    });
+    if (saved && !isClosed) {
       comparison.assignAll([
         if (glucoseReading != null)
-          ReadingComparison(glucoseReading, sameTiming.lastOrNull),
+          ReadingComparison(
+            glucoseReading,
+            previous.glucoseAt(timing).lastOrNull,
+          ),
         if (pressureReading != null)
-          ReadingComparison(pressureReading, saved.pressure.lastOrNull),
+          ReadingComparison(pressureReading, previous.pressure.lastOrNull),
       ]);
     }
   }
@@ -167,16 +176,21 @@ class CheckInController extends GetxController with WidgetsBindingObserver {
   Future<bool> skip() async {
     if (busy.value) return false;
     if (!hasConditionChanges) return true;
-    return _save(history.value!.copyWith(conditions: conditions.toSet()));
+    final selected = conditions.toSet();
+    return _save((current) => current.copyWith(conditions: selected));
   }
 
-  Future<bool> _save(CheckInHistory next) async {
+  Future<bool> _save(CheckInHistory Function(CheckInHistory) change) async {
     final account = _auth.account.value;
     if (account == null || busy.value) return false;
     busy.value = true;
     error.value = null;
+    final fallback = history.value ?? const CheckInHistory();
     try {
-      await _store.save(account.id, next);
+      final next = await _store.update(
+        account.id,
+        (current) => change(current ?? fallback),
+      );
       if (isClosed || _auth.account.value != account) return false;
       history.value = next;
       return true;

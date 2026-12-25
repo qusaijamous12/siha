@@ -5,9 +5,13 @@ class AppStrings extends Translations {
   static const locales = [Locale('en'), Locale('ar')];
 
   static const _copy = <String, (String, String)>{
+    'admin_portal_only': (
+      'Use the Saha admin dashboard to sign in with this account.',
+      'استخدم لوحة إدارة صحة لتسجيل الدخول بهذا الحساب.',
+    ),
     'auth_storage_error': (
-      'Could not access the local account. Try again.',
-      'تعذّر الوصول إلى الحساب على الجهاز. حاول مرة أخرى.',
+      'Could not connect to your account. Try again.',
+      'تعذّر الاتصال بحسابك. حاول مرة أخرى.',
     ),
     'check_in_title': ('Health check-in', 'المتابعة الصحية'),
     'check_in_heading': ('Log your readings', 'سجّل قراءاتك'),
@@ -228,8 +232,8 @@ class AppStrings extends Translations {
       'استخدم ٦ أحرف على الأقل',
     ),
     'invalid_login': (
-      'Email or password is incorrect. You can create a demo account here.',
-      'البريد أو كلمة المرور غير صحيحة. يمكنك إنشاء حساب تجريبي هنا.',
+      'Email or password is incorrect.',
+      'البريد أو كلمة المرور غير صحيحة.',
     ),
     'email_used': (
       'An account with this email already exists.',
@@ -315,7 +319,33 @@ class AppStrings extends Translations {
       'جميع الأوقات محجوزة لهذا اليوم.',
     ),
     'confirm_booking': ('Confirm appointment', 'تأكيد الموعد'),
-    'booking_confirmed': ('Demo appointment booked', 'تم حجز الموعد التجريبي'),
+    'demo_booking_confirmed': (
+      'Demo appointment booked',
+      'تم حجز الموعد التجريبي',
+    ),
+    'booking_confirmed': ('Appointment booked', 'تم حجز الموعد'),
+    'slot_taken': (
+      'This time was just booked. Choose another time.',
+      'حُجز هذا الوقت للتو. اختر وقتاً آخر.',
+    ),
+    'doctor_workspace': ('Doctor workspace', 'مساحة عمل الطبيب'),
+    'empty_doctor_chat': (
+      'Patient messages will appear here.',
+      'ستظهر رسائل المرضى هنا.',
+    ),
+    'auth_rate_limit': (
+      'Too many attempts. Try again later.',
+      'محاولات كثيرة. حاول مرة أخرى لاحقاً.',
+    ),
+    'care_load_error': (
+      'Could not load your data. Check your connection.',
+      'تعذّر تحميل بياناتك. تحقق من اتصالك.',
+    ),
+    'care_save_error': (
+      'Could not save your changes. Try again.',
+      'تعذّر حفظ تغييراتك. حاول مرة أخرى.',
+    ),
+
     'upcoming_appointments': ('Upcoming appointments', 'المواعيد القادمة'),
     'past_appointments': ('Past appointments', 'المواعيد السابقة'),
     'empty_appointments': (
